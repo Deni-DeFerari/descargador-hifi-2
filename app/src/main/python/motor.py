@@ -947,6 +947,8 @@ def _descargar_apple(url, carpeta, codec):
         _instalar_parche_alac()
     _MODO_ALAC.modo = modo
     codec_gamdl = "alac" if modo else codec
+    from apple_api_parche import aplicar_parche
+    aplicar_parche()   # la CLI de gamdl crea su propia sesión: debe usar el parche también
     from gamdl.cli import main as gamdl_main
     # El temporal va con punto para que _archivos_audio lo ignore. gamdl escribe cada canción como
     # Artista/Álbum/NN Título, con sus etiquetas y su portada (apply_tags), y la app la ordena al importarla.

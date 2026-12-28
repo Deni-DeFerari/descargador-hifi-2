@@ -75,3 +75,9 @@ class AppleMusicApiParche(AppleMusicApi):
         self.session.headers.update({"authorization": f"Bearer {token}"})
         self.session.params = {"l": self.language}
         self._set_storefront()
+
+
+def aplicar_parche():
+    """La CLI de gamdl crea su propia AppleMusicApi, así que el parche se instala en la clase original:
+    a partir de aquí, todas las instancias usan la sesión corregida."""
+    AppleMusicApi._set_session = AppleMusicApiParche._set_session
