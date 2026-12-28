@@ -104,7 +104,7 @@ class MainActivity : Activity() {
             orientation = LinearLayout.VERTICAL
             setPadding(dp(12), 0, 0, 0)
             addView(texto("Descargador HiFi", 21f, TEXTO, true))
-            addView(texto("TIDAL · Qobuz · calidad de origen", 12f, TENUE))
+            addView(texto("TIDAL · Qobuz · Apple Music", 12f, TENUE))
         }, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
         cabecera.addView(boton("⚙", SUPERFICIE2) { ajustes() }, LinearLayout.LayoutParams(dp(48), dp(48)))
         raiz.addView(cabecera)
@@ -116,7 +116,7 @@ class MainActivity : Activity() {
             setPadding(dp(14), dp(12), dp(14), dp(14))
         }
         inputUrl = EditText(this).apply {
-            hint = "Copia enlaces de TIDAL o Qobuz: se pegan solos aquí (puedes juntar varios)"
+            hint = "Copia enlaces de TIDAL, Qobuz o Apple Music: se pegan solos aquí (puedes juntar varios)"
             setHintTextColor(TENUE)
             setTextColor(TEXTO)
             textSize = 14f
@@ -199,12 +199,12 @@ class MainActivity : Activity() {
 
     // ------------------------------------------------------------ Enlaces
 
-    /** "Compartir → Descargador HiFi" desde TIDAL o Qobuz: se descarga al tiro. */
+    /** "Compartir → Descargador HiFi" desde TIDAL, Qobuz o Apple Music: se descarga al tiro. */
     private fun recibirCompartido(i: Intent?) {
         if (i?.action != Intent.ACTION_SEND) return
         val texto = i.getStringExtra(Intent.EXTRA_TEXT) ?: return
         setIntent(Intent())
-        agregarTodos(texto)
+        elegirCodec(Cola.normalizarUrls(texto)) { agregarTodos(texto, it) }
     }
 
     override fun onWindowFocusChanged(hasFocus: Boolean) {
@@ -219,7 +219,7 @@ class MainActivity : Activity() {
         val texto = clip?.takeIf { it.itemCount > 0 }?.getItemAt(0)?.coerceToText(this)?.toString()
         val urls = texto?.let { Cola.normalizarUrls(it) }.orEmpty()
         if (urls.isEmpty()) {
-            if (manual) toast("No hay un enlace de TIDAL o Qobuz en el portapapeles")
+            if (manual) toast("No hay un enlace de TIDAL, Qobuz o Apple Music en el portapapeles")
             return
         }
         val firma = urls.joinToString(" ")
@@ -242,18 +242,39 @@ class MainActivity : Activity() {
     private fun encolar() {
         val texto = inputUrl.text.toString()
         if (Cola.normalizarUrls(texto).isEmpty()) {
-            toast("No encontré un enlace de TIDAL o Qobuz")
+            toast("No encontré un enlace de TIDAL, Qobuz o Apple Music")
             return
         }
-        inputUrl.setText("")   // limpio para los siguientes enlaces
-        agregarTodos(texto)
+        elegirCodec(Cola.normalizarUrls(texto)) { codec ->
+            inputUrl.setText("")   // limpio para los siguientes enlaces
+            agregarTodos(texto, codec)
+        }
     }
 
     /** Agrega a la cola todos los enlaces del texto (uno o varios). */
-    private fun agregarTodos(texto: String) {
+    private val codecsApple = listOf(
+        "AAC · con pérdida (siempre disponible)" to "aac-legacy",
+        "ALAC · sin pérdida, hasta 24/192" to "alac",
+        "Dolby Atmos · E-AC-3, 768 kbps" to "atmos",
+        "Dolby Digital · AC-3, 640 kbps" to "ac3",
+    )
+
+    /** Si hay enlaces de Apple Music, pregunta el codec antes de encolar. TIDAL y Qobuz no cambian. */
+    private fun elegirCodec(urls: List<String>, despues: (String) -> Unit) {
+        if (urls.none { it.contains("music.apple", true) }) { despues("aac-legacy"); return }
+        var elegido = 0
+        AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
+            .setTitle("Codec para Apple Music")
+            .setSingleChoiceItems(codecsApple.map { it.first }.toTypedArray(), 0) { _, i -> elegido = i }
+            .setPositiveButton("Descargar") { _, _ -> despues(codecsApple[elegido].second) }
+            .setNegativeButton("Cancelar", null)
+            .show()
+    }
+
+    private fun agregarTodos(texto: String, codec: String = "aac-legacy") {
         val urls = Cola.normalizarUrls(texto)
-        if (urls.isEmpty()) { toast("No encontré un enlace de TIDAL o Qobuz"); return }
-        val agregados = urls.count { Cola.agregar(it) != null }
+        if (urls.isEmpty()) { toast("No encontré un enlace de TIDAL, Qobuz o Apple Music"); return }
+        val agregados = urls.count { Cola.agregar(it, codec) != null }
         val repetidos = urls.size - agregados
         toast(when {
             agregados == 0 -> "Ya se está descargando"
@@ -272,7 +293,7 @@ class MainActivity : Activity() {
         val biblio = lista.filter { it.estado == Estado.IMPORTADO }
 
         val bajando = enCurso.count { it.estado == Estado.DESCARGANDO }
-        resumenCola.text = if (lista.isEmpty()) "Sin descargas. Comparte un álbum desde TIDAL o Qobuz, o pega su enlace."
+        resumenCola.text = if (lista.isEmpty()) "Sin descargas. Comparte un álbum desde TIDAL, Qobuz o Apple Music, o pega su enlace."
             else "$bajando de ${Cola.MAX} descargando · ${enCurso.size - bajando} en espera · " +
                  (if (Cola.importarDirecto) "se importan solas al validar" else "se abren en el Separador")
 
@@ -340,7 +361,7 @@ class MainActivity : Activity() {
             text = t.servicio.uppercase()
             textSize = 10f
             setTypeface(null, Typeface.BOLD)
-            setTextColor(if (t.servicio == "Qobuz") 0xFF8FB8FF.toInt() else 0xFF7FE0D0.toInt())
+            setTextColor(when (t.servicio) { "Qobuz" -> 0xFF8FB8FF.toInt(); "Apple Music" -> 0xFFF2A2C8.toInt(); else -> 0xFF7FE0D0.toInt() })
             background = fondo(SUPERFICIE2, 6)
             setPadding(dp(6), dp(2), dp(6), dp(2))
         }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { rightMargin = dp(8) })
@@ -525,6 +546,18 @@ class MainActivity : Activity() {
             ejecutar(resultado) { Cola.motor.callAttr("login_qobuz", v).toString() }
         }, peso(1f))
         caja.addView(filaLogin, margenArriba(8))
+        val cookiesApple = EditText(this).apply {
+            hint = "Apple Music: pega aquí tu cookies.txt de music.apple.com"
+            setHintTextColor(TENUE)
+            setTextColor(TEXTO)
+            minLines = 3
+            maxLines = 8
+        }
+        caja.addView(cookiesApple, margenArriba(10))
+        caja.addView(boton("Login Apple Music", SUPERFICIE2, chico = true) {
+            val v = cookiesApple.text.toString()
+            ejecutar(resultado) { Cola.motor.callAttr("login_apple", v).toString() }
+        }, margenArriba(6))
         caja.addView(boton("🔍  Probar FFmpeg", SUPERFICIE2, chico = true) {
             ejecutar(resultado) { Cola.motor.callAttr("probar_ffmpeg", ffmpegPath).toString() }
         }, margenArriba(8))

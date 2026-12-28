@@ -30,10 +30,10 @@ object Cola {
 
     enum class Estado { EN_COLA, DESCARGANDO, LISTO, EN_ANALISIS, IMPORTANDO, IMPORTADO, ERROR }
 
-    class Trabajo(val id: String, val url: String) {
+    class Trabajo(val id: String, val url: String, val codec: String = "aac-legacy") {
         @Volatile var estado = Estado.EN_COLA
         @Volatile var titulo = url
-        @Volatile var servicio = if (url.contains("qobuz", true)) "Qobuz" else if (url.isEmpty()) "" else "TIDAL"
+        @Volatile var servicio = if (url.contains("music.apple", true)) "Apple Music" else if (url.contains("qobuz", true)) "Qobuz" else if (url.isEmpty()) "" else "TIDAL"
         @Volatile var detalle = ""          // mensaje de error o informe de importación
         @Volatile var analizar = ""         // carpeta en DescargasHiFi
         @Volatile var biblioteca = ""       // carpeta del álbum ya importado
@@ -79,7 +79,8 @@ object Cola {
         motor = Python.getInstance().getModule("motor")
         val ffmpeg = app.applicationInfo.nativeLibraryDir + "/libffmpeg.so"
         serie.execute {
-            try { motor.callAttr("configurar_herramientas", ffmpeg) } catch (_: Throwable) {}
+            val mp4decrypt = app.applicationInfo.nativeLibraryDir + "/libmp4decrypt.so"
+            try { motor.callAttr("configurar_herramientas", ffmpeg, mp4decrypt) } catch (_: Throwable) {}
             configurado.countDown()
         }
         serie.execute { cargarPendientes() }   // una vez por proceso: lo que quedó sin importar
@@ -92,11 +93,17 @@ object Cola {
 
     fun avisar() = principal.post { for (o in oyentes) o() }
 
-    private val reUrl = Regex("""https?://[^\s"'<>]*(?:tidal\.com|qobuz\.com)[^\s"'<>]*""", RegexOption.IGNORE_CASE)
+    private val reUrl = Regex("""https?://[^\s"'<>]*(?:tidal\.com|qobuz\.com|music\.apple\.com)[^\s"'<>]*""", RegexOption.IGNORE_CASE)
 
     private fun limpiar(bruto: String): String {
         var u = bruto.trimEnd('.', ',', ';', ':', '!', '?', ')', ']', '}', '»')
-        u = u.substringBefore('#').substringBefore('?')
+        if (u.contains("music.apple.com", true)) {
+            // En Apple, ?i=ID es la canción dentro del álbum: se conserva
+            val cancion = Regex("""[?&]i=(\d+)""").find(u)?.groupValues?.get(1)
+            u = u.substringBefore('#').substringBefore('?') + (cancion?.let { "?i=$it" } ?: "")
+        } else {
+            u = u.substringBefore('#').substringBefore('?')
+        }
         if (u.endsWith("/u")) u = u.dropLast(2)
         return u.trimEnd('/')
     }
@@ -108,11 +115,11 @@ object Cola {
     fun normalizarUrls(texto: String): List<String> = reUrl.findAll(texto).map { limpiar(it.value) }.distinct().toList()
 
     /** Agrega un enlace (o texto con un enlace); devuelve null si no hay enlace o ya está en curso. */
-    fun agregar(texto: String): Trabajo? {
+    fun agregar(texto: String, codec: String = "aac-legacy"): Trabajo? {
         val url = normalizarUrl(texto) ?: return null
         if (trabajos.any { it.url == url && it.estado != Estado.IMPORTADO && it.estado != Estado.ERROR }) return null
         val id = SimpleDateFormat("yyyyMMdd-HHmmss", Locale.ROOT).format(Date()) + "-" + (++contador)
-        val t = Trabajo(id, url)
+        val t = Trabajo(id, url, codec)
         trabajos.add(t)
         DescargaService.iniciar(app)
         avisar()
@@ -134,7 +141,7 @@ object Cola {
             t.ultimoAvance = System.currentTimeMillis()
             avisar()
             val r = try {
-                JSONObject(motor.callAttr("descargar", t.id, t.url).toString())
+                JSONObject(motor.callAttr("descargar", t.id, t.url, t.codec).toString())
             } catch (e: Throwable) {
                 JSONObject().put("ok", false).put("mensaje", e.message ?: e.toString())
             }

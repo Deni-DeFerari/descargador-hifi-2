@@ -26,6 +26,11 @@ warnings.simplefilter("ignore", ResourceWarning)
 RUTA_MUSICA = "/storage/emulated/0/Music/DescargasHiFi"
 RUTA_PENDIENTES = RUTA_MUSICA + "/pendientes"
 RUTA_BIBLIOTECA = "/storage/emulated/0/Download/Musica/Biblioteca"
+# Cookies de music.apple.com (formato Netscape) para gamdl; viven en ~/.config de la app, como los tokens de TIDAL y Qobuz
+RUTA_COOKIES_APPLE = os.path.join(os.path.expanduser("~"), ".config", "apple-music-cookies.txt")
+_FFMPEG = ""           # ruta del binario FFmpeg, fijada por configurar_herramientas
+_MP4DECRYPT = ""       # ruta de mp4decrypt (Bento4, ARM64): gamdl lo necesita para ALAC, Atmos y AC3
+CODECS_APPLE = ("aac-legacy", "alac", "atmos", "ac3")
 MAX_SALIDA = 3000
 EXT_AUDIO = {".flac", ".m4a", ".mp4", ".mp3", ".wav", ".aif", ".aiff", ".dsf", ".dff", ".wv", ".ape", ".ogg", ".opus"}
 # Plantilla por defecto de qobuz-cli, dentro de la carpeta del trabajo (debe ser relativa)
@@ -217,9 +222,12 @@ def probar_ffmpeg(ruta_ffmpeg):
         return f"❌ Error al ejecutar FFmpeg (¿Arquitectura incorrecta?):\n{e}"
 
 
-def configurar_herramientas(ffmpeg_path):
+def configurar_herramientas(ffmpeg_path, mp4decrypt_path=""):
     """Configura tidaler (calidad, FFmpeg y extracción de FLAC). La carpeta de
     destino se fija por trabajo, no aquí."""
+    global _FFMPEG, _MP4DECRYPT
+    _FFMPEG = ffmpeg_path
+    _MP4DECRYPT = mp4decrypt_path
     _entorno_ffmpeg(ffmpeg_path)
 
     def _config():
@@ -386,11 +394,43 @@ def login_qobuz(token):
     return _formatear(ok, texto)
 
 
+def _api_apple():
+    from pathlib import Path
+    from gamdl.apple_music_api import AppleMusicApi
+    return AppleMusicApi(Path(RUTA_COOKIES_APPLE))
+
+
+def login_apple(cookies=""):
+    """Guarda las cookies de music.apple.com (formato Netscape, exportadas desde el navegador) y comprueba
+    que Apple Music responda con esa sesión."""
+    texto = (cookies or "").strip()
+    if not texto:
+        return "❌ Pega aquí el contenido de tu cookies.txt de music.apple.com antes de pulsar 'Login Apple Music'."
+    if "media-user-token" not in texto:
+        return ("❌ Falta la cookie media-user-token. Entra a music.apple.com con tu cuenta, "
+                "exporta las cookies de ese sitio y vuelve a pegarlas.")
+    if not texto.startswith("# Netscape"):
+        texto = "# Netscape HTTP Cookie File\n" + texto
+    os.makedirs(os.path.dirname(RUTA_COOKIES_APPLE), exist_ok=True)
+    with open(RUTA_COOKIES_APPLE, "w", encoding="utf-8") as f:
+        f.write(texto + "\n")
+    ok, salida = _capturar(_api_apple)
+    if not ok:
+        try:
+            os.remove(RUTA_COOKIES_APPLE)
+        except OSError:
+            pass
+        detalle = _sin_claves(_limpiar(salida)).strip()[-300:]
+        return ("❌ No pude comprobar la sesión de Apple Music. Revisa la conexión y que las cookies "
+                "sean de una sesión activa con suscripción.\n" + detalle)
+    return "✅ Apple Music conectado. Las descargas de Apple salen en AAC (con pérdida)."
+
+
 # ---------------------------------------------------------------- Trabajos de descarga
 
 _LOCK_CWD = threading.Lock()
 _DISCO = re.compile(r"^(?:cd|disc|disco|disk)\s*\d+$", re.I)
-_URL = re.compile(r"https?://[^\s\"'<>]*(?:tidal\.com|qobuz\.com)[^\s\"'<>]*", re.I)
+_URL = re.compile(r"https?://[^\s\"'<>]*(?:tidal\.com|qobuz\.com|music\.apple\.com)[^\s\"'<>]*", re.I)
 
 # Estado vivo de cada trabajo (para la barra de avance y para cancelar)
 _ESTADO = {}            # id -> {"fase", "total", "cancelado", "abortar"(Event)}
@@ -398,9 +438,10 @@ _LOCK_ESTADO = threading.Lock()
 
 
 def servicio_de(url):
-    """'tidal', 'qobuz' o '' según la URL."""
+    """'tidal', 'qobuz', 'apple' o '' según la URL."""
     u = (url or "").lower()
-    return "tidal" if "tidal.com" in u else "qobuz" if "qobuz.com" in u else ""
+    return ("tidal" if "tidal.com" in u else "qobuz" if "qobuz.com" in u
+            else "apple" if "music.apple.com" in u else "")
 
 
 def normalizar_url(texto):
@@ -410,7 +451,12 @@ def normalizar_url(texto):
     if not m:
         return ""
     url = m.group(0).rstrip(".,;:!?)]}»")
-    url = url.split("#", 1)[0].split("?", 1)[0]
+    if "music.apple.com" in url.lower():
+        # En Apple, ?i=ID indica la canción dentro del álbum: se conserva
+        cancion = re.search(r"[?&]i=(\d+)", url)
+        url = url.split("#", 1)[0].split("?", 1)[0] + (f"?i={cancion.group(1)}" if cancion else "")
+    else:
+        url = url.split("#", 1)[0].split("?", 1)[0]
     if url.endswith("/u"):
         url = url[:-2]
     return url.rstrip("/")
@@ -619,6 +665,8 @@ def _origen_tidal(url, con_calidad):
 
 
 def _origen(servicio, url, con_calidad=True):
+    if servicio == "apple":
+        return None     # Apple Music no informa la calidad real por API: no hay origen que comparar
     try:
         return _origen_qobuz(url) if servicio == "qobuz" else _origen_tidal(url, con_calidad)
     except Exception as e:
@@ -660,6 +708,20 @@ def _validar(servicio, url, archivos, origen=None):
     """Compara cada archivo con la calidad que ofrece el servicio para esa pista.
     Devuelve dict(estado='igual'|'menor'|'sin_datos'|'sin_comparar', resumen, detalle). «sin_datos»: el enlace no se
     puede comparar (playlist, artista o mix). «sin_comparar»: debía compararse y no se pudo; Cola.kt no la importa sola."""
+    if servicio == "apple":
+        malas = [f"{os.path.basename(a)}: falta {', '.join(f)}" for a in archivos if (f := _faltantes_apple(a))]
+        if malas:
+            resumen = f"⚠ {len(malas)} de {len(archivos)} canción(es) con datos incompletos; revisa el detalle."
+        else:
+            resumen = f"✔ {len(archivos)} canción(es) con portada y etiquetas completas."
+        sin_letras = [os.path.basename(a) for a in archivos if not _letras_apple(a)]
+        if sin_letras:
+            resumen += f" Letras sincronizadas: {len(sin_letras)} sin letra en Apple."
+            malas += [f"{n}: sin letra sincronizada en Apple (no es un error)" for n in sin_letras]
+        else:
+            resumen += " Letras sincronizadas en todas."
+        return dict(estado="sin_comparar", detalle="\n".join(malas[:30]),
+                    resumen=resumen + " Apple Music no informa la calidad real por API: decide tú si la importas.")
     atmos = {(p["disco"], p["pista"]) for p in (origen or {}).get("pistas", []) if p.get("atmos")}
     if origen is None or (servicio == "tidal" and not any(p.get("bits") for p in origen.get("pistas", []))):
         origen = _origen(servicio, url, con_calidad=True)
@@ -829,6 +891,46 @@ def _descargar_tidal(url, carpeta, abortar):
         print("\n".join(registro.lineas))   # en este hilo, para que _capturar lo recoja
 
 
+def _descargar_apple(url, carpeta, codec):
+    if not os.path.isfile(RUTA_COOKIES_APPLE):
+        raise RuntimeError("No hay sesión de Apple Music. Conéctala en Ajustes › Cuentas.")
+    if not _FFMPEG:
+        raise RuntimeError("FFmpeg no está configurado todavía.")
+    if codec != "aac-legacy" and not _MP4DECRYPT:
+        raise RuntimeError("Falta mp4decrypt: este codec necesita ese binario en la app.")
+    from gamdl.cli import main as gamdl_main
+    # El temporal va con punto para que _archivos_audio lo ignore. gamdl escribe cada canción como
+    # Artista/Álbum/NN Título, con sus etiquetas y su portada (apply_tags), y la app la ordena al importarla.
+    args = ["--cookies-path", RUTA_COOKIES_APPLE, "--output-path", carpeta,
+            "--temp-path", os.path.join(carpeta, ".tmp"), "--ffmpeg-path", _FFMPEG,
+            "--mp4decrypt-path", _MP4DECRYPT or "mp4decrypt",
+            "--codec-song", codec, "--download-mode", "ytdlp", "--remux-mode", "ffmpeg",
+            "--exclude-tags", "lyrics",     # solo letras sincronizadas (.lrc junto a la canción), sin las sin sincronizar
+            "--no-exceptions", url]
+    return gamdl_main(args=args, standalone_mode=False)
+
+
+# Etiquetas que debe tener cada canción de Apple para quedar ordenada en la biblioteca, con su portada
+_ETIQUETAS_APPLE = (("\xa9nam", "título"), ("\xa9ART", "artista"), ("aART", "artista del álbum"),
+                    ("\xa9alb", "álbum"), ("\xa9day", "año"), ("trkn", "número de pista"), ("covr", "portada"))
+
+
+def _letras_apple(ruta):
+    """True si la canción tiene su letra sincronizada (.lrc junto al archivo). Apple no tiene letras para
+    todos los temas, así que no bloquea la importación."""
+    return os.path.exists(os.path.splitext(ruta)[0] + ".lrc")
+
+
+def _faltantes_apple(ruta):
+    """Lista de lo que le falta a la canción para importarse completa (vacía si está todo)."""
+    try:
+        from mutagen.mp4 import MP4
+        tags = MP4(ruta).tags or {}
+    except Exception:
+        return ["no se pudo leer el archivo"]
+    return [nombre for clave, nombre in _ETIQUETAS_APPLE if not tags.get(clave)]
+
+
 def _descargar_qobuz(id_trabajo, url):
     _preparar_qobuz()
     from qobuz_cli.cli.app import app
@@ -844,8 +946,9 @@ def _descargar_qobuz(id_trabajo, url):
     return app(args=args, prog_name="qobuz-cli", standalone_mode=False)
 
 
-def descargar(id_trabajo, url):
+def descargar(id_trabajo, url, codec="aac-legacy"):
     """Descarga url en pendientes/<id_trabajo> y valida la calidad contra el servicio.
+    codec solo aplica a Apple Music (aac-legacy, alac, atmos o ac3).
     Devuelve JSON con ok, mensaje, analizar, titulo, archivos, validacion, resumen."""
     url = normalizar_url(url)
     servicio = servicio_de(url)
@@ -875,6 +978,9 @@ def descargar(id_trabajo, url):
 
     if servicio == "tidal":
         ok, texto = _capturar(lambda: _descargar_tidal(url, carpeta, abortar))
+    elif servicio == "apple":
+        codec = codec if codec in CODECS_APPLE else "aac-legacy"
+        ok, texto = _capturar(lambda: _descargar_apple(url, carpeta, codec))
     else:
         ok, texto = _capturar(lambda: _descargar_qobuz(id_trabajo, url))
     texto = _limpiar(texto)
