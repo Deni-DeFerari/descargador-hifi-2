@@ -22,6 +22,7 @@ import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
 import android.view.WindowInsets
+import android.widget.ArrayAdapter
 import android.widget.Button
 import android.widget.EditText
 import android.widget.ImageView
@@ -267,9 +268,18 @@ class MainActivity : Activity() {
     private fun elegirCodec(urls: List<String>, despues: (String) -> Unit) {
         if (urls.none { it.contains("music.apple", true) }) { despues("aac-legacy"); return }
         var elegido = 0
+        // Texto blanco: con el tema del sistema las opciones salían casi invisibles sobre el fondo oscuro
+        val opciones = object : ArrayAdapter<String>(this, android.R.layout.simple_list_item_single_choice,
+            codecsApple.map { it.first }) {
+            override fun getView(position: Int, convertView: View?, parent: ViewGroup): View {
+                val v = super.getView(position, convertView, parent) as TextView
+                v.setTextColor(TEXTO)
+                return v
+            }
+        }
         AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
             .setTitle("Codec para Apple Music")
-            .setSingleChoiceItems(codecsApple.map { it.first }.toTypedArray(), 0) { _, i -> elegido = i }
+            .setSingleChoiceItems(opciones, 0) { _, i -> elegido = i }
             .setPositiveButton("Descargar") { _, _ -> despues(codecsApple[elegido].second) }
             .setNegativeButton("Cancelar", null)
             .show()
