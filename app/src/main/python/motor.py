@@ -1009,7 +1009,10 @@ def descargar(id_trabajo, url, codec="aac-legacy"):
     url = normalizar_url(url)
     servicio = servicio_de(url)
     if not servicio:
-        return _json(ok=False, mensaje="No encontré un enlace de TIDAL o Qobuz en el texto.")
+        return _json(ok=False, mensaje="No encontré un enlace de TIDAL, Qobuz o Apple Music en el texto.")
+    if servicio == "apple" and "/library/" in url.lower():
+        return _json(ok=False, mensaje="Ese enlace es de tu biblioteca de Apple Music y no se puede descargar. "
+                     "Busca el álbum o la canción en el catálogo público (music.apple.com/…/album/… o /song/…) y comparte ese enlace.")
     try:
         _preparar_pendientes()
     except OSError as e:
