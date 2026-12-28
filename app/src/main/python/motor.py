@@ -950,7 +950,9 @@ def _descargar_apple(url, carpeta, codec):
     from gamdl.cli import main as gamdl_main
     # El temporal va con punto para que _archivos_audio lo ignore. gamdl escribe cada canción como
     # Artista/Álbum/NN Título, con sus etiquetas y su portada (apply_tags), y la app la ordena al importarla.
-    args = ["--cookies-path", RUTA_COOKIES_APPLE, "--output-path", carpeta,
+    # --no-config-file: gamdl 2.4.2 intenta escribir un config.json con sus valores por defecto y falla
+    # («Object of type object is not JSON serializable»), así que ninguna descarga llegaba a empezar.
+    args = ["--no-config-file", "--cookies-path", RUTA_COOKIES_APPLE, "--output-path", carpeta,
             "--temp-path", os.path.join(carpeta, ".tmp"), "--ffmpeg-path", _FFMPEG,
             "--mp4decrypt-path", _MP4DECRYPT or "mp4decrypt",
             "--codec-song", codec_gamdl, "--download-mode", "ytdlp", "--remux-mode", "ffmpeg",
