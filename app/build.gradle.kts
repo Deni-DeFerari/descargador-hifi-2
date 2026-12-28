@@ -49,8 +49,8 @@ chaquopy {
             // pydantic 2.13.5 es la única versión que exige exactamente pydantic-core 2.46.5
             install("pydantic==2.13.5")
 
-            // pycryptodome (namespace Crypto) no tiene versión para Android: reemplazo vacío; motor.py usa pyaes
-            install("libs/pycryptodome-3.24.1-py3-none-any.whl")
+            // pycryptodome 3.24.1 (namespace Crypto) compilado para Android con build-wheel.py de Chaquopy; lo usa pywidevine
+            install("libs/pycryptodome-3.24.1-0-cp312-cp312-android_24_arm64_v8a.whl")
 
             // Cryptodome (pycryptodomex) NO aparece en la resolución de gamdl 5.0 + pywidevine 1.9.0.
             // Descomenta solo si al ejecutar aparece "No module named Cryptodome":
@@ -66,7 +66,8 @@ chaquopy {
             install("tidaler==0.1.8")
             // qobuz-cli 0.0.2 no fija versiones, por eso es la única que convive con tidaler.
             install("qobuz-cli==0.0.2")
-            // Apple Music (gamdl) queda fuera de esta versión: gamdl 5.0 trae código Rust y aún no compila para Android.
+            // Apple Music: gamdl 2.4.2 es Python puro (descifra con FFmpeg). pywidevine usa Crypto (pycryptodome compilado arriba).
+            install("gamdl==2.4.2")
         }
     }
 }
