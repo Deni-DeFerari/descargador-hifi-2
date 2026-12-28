@@ -396,8 +396,8 @@ def login_qobuz(token):
 
 def _api_apple():
     from pathlib import Path
-    from gamdl.apple_music_api import AppleMusicApi
-    return AppleMusicApi(Path(RUTA_COOKIES_APPLE))
+    from apple_api_parche import AppleMusicApiParche   # gamdl 2.4.2 + token web actual de Apple
+    return AppleMusicApiParche(Path(RUTA_COOKIES_APPLE))
 
 
 def login_apple(cookies=""):
