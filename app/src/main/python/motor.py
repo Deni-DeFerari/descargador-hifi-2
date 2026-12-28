@@ -959,11 +959,34 @@ def _descargar_apple(url, carpeta, codec):
             "--mp4decrypt-path", _MP4DECRYPT or "mp4decrypt",
             "--codec-song", codec_gamdl, "--download-mode", "ytdlp", "--remux-mode", "ffmpeg",
             "--exclude-tags", "lyrics",     # solo letras sincronizadas (.lrc junto a la canción), sin las sin sincronizar
-            "--no-exceptions", url]
+            url]   # sin --no-exceptions: así el error real de cada pista llega a la cola en vez de un «Done» engañoso
     try:
-        return gamdl_main(args=args, standalone_mode=False)
+        resultado = gamdl_main(args=args, standalone_mode=False)
     finally:
         _MODO_ALAC.modo = ""
+    _comprobar_audio_apple(carpeta)
+    return resultado
+
+
+def _comprobar_audio_apple(carpeta):
+    """gamdl puede dejar un .m4a solo con etiquetas y portada cuando no logra bajar el audio (sin
+    --no-exceptions, el «Done» de gamdl no basta). Si falta el audio de alguna canción, el trabajo falla."""
+    from mutagen.mp4 import MP4
+    archivos = [a for a in _archivos_audio(carpeta) if a.lower().endswith(".m4a")]
+    if not archivos:
+        raise RuntimeError("Apple Music no entregó ninguna canción. Revisa el registro de la cola.")
+    sin_audio = []
+    for ruta in archivos:
+        try:
+            info = MP4(ruta).info
+            tiene = info is not None and info.length > 0 and info.bitrate > 0
+        except Exception:
+            tiene = False
+        if not tiene:
+            sin_audio.append(os.path.basename(ruta))
+    if sin_audio:
+        raise RuntimeError(f"Apple Music no entregó el audio de {len(sin_audio)} canción(es): "
+                           f"{', '.join(sin_audio[:3])}. Revisa el registro de la cola.")
 
 
 # Etiquetas que debe tener cada canción de Apple para quedar ordenada en la biblioteca, con su portada
