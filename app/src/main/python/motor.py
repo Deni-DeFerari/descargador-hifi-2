@@ -30,7 +30,7 @@ RUTA_BIBLIOTECA = "/storage/emulated/0/Download/Musica/Biblioteca"
 RUTA_COOKIES_APPLE = os.path.join(os.path.expanduser("~"), ".config", "apple-music-cookies.txt")
 _FFMPEG = ""           # ruta del binario FFmpeg, fijada por configurar_herramientas
 _MP4DECRYPT = ""       # ruta de mp4decrypt (Bento4, ARM64): gamdl lo necesita para ALAC, Atmos y AC3
-CODECS_APPLE = ("aac-legacy", "alac", "atmos", "ac3")
+CODECS_APPLE = ("aac-legacy", "alac", "alac-lossless", "alac-hires", "atmos", "ac3")
 MAX_SALIDA = 3000
 EXT_AUDIO = {".flac", ".m4a", ".mp4", ".mp3", ".wav", ".aif", ".aiff", ".dsf", ".dff", ".wv", ".ape", ".ogg", ".opus"}
 # Plantilla por defecto de qobuz-cli, dentro de la carpeta del trabajo (debe ser relativa)
@@ -891,6 +891,50 @@ def _descargar_tidal(url, carpeta, abortar):
         print("\n".join(registro.lineas))   # en este hilo, para que _capturar lo recoja
 
 
+# ---- ALAC separado por frecuencia: «alac-lossless» hasta 48 kHz y «alac-hires» por encima de 48 kHz ----
+# gamdl 2.4.2 solo conoce «alac»: elige el stream ALAC de mayor tasa de bits. Aquí se filtra por la frecuencia
+# que aparece en el identificador del stream (p. ej. audio-alac-stereo-24-48 o ...-24-192). Cada descarga fija su
+# modo en su propio hilo, porque la app puede tener hasta 5 descargas a la vez.
+_MODO_ALAC = threading.local()
+_PARCHE_ALAC = False
+
+
+def _frecuencia_khz(identificador):
+    numeros = [int(n) for n in re.findall(r"\d+", identificador)]
+    if not numeros:
+        return None
+    ultimo = numeros[-1]
+    return ultimo // 1000 if ultimo >= 1000 else ultimo   # acepta 192 (kHz) o 192000 (Hz)
+
+
+def _instalar_parche_alac():
+    global _PARCHE_ALAC
+    if _PARCHE_ALAC:
+        return
+    from gamdl.downloader_song import DownloaderSong
+    original = DownloaderSong.get_playlist_from_codec
+
+    def filtrado(self, m3u8_data):
+        modo = getattr(_MODO_ALAC, "modo", "")
+        if not modo:
+            return original(self, m3u8_data)
+        alac = [p for p in m3u8_data["playlists"] if re.fullmatch(r"audio-alac-.*", p["stream_info"]["audio"])]
+        candidatos = []
+        for p in alac:
+            khz = _frecuencia_khz(p["stream_info"]["audio"])
+            if khz is not None and ((modo == "alac-lossless") == (khz <= 48)):
+                candidatos.append(p)
+        if not candidatos:
+            disponibles = ", ".join(sorted(p["stream_info"]["audio"] for p in alac)) or "ninguno"
+            print(f"No hay {modo} para esta canción. ALAC disponibles: {disponibles}")
+            return None
+        candidatos.sort(key=lambda p: p["stream_info"]["average_bandwidth"])
+        return candidatos[-1]
+
+    DownloaderSong.get_playlist_from_codec = filtrado
+    _PARCHE_ALAC = True
+
+
 def _descargar_apple(url, carpeta, codec):
     if not os.path.isfile(RUTA_COOKIES_APPLE):
         raise RuntimeError("No hay sesión de Apple Music. Conéctala en Ajustes › Cuentas.")
@@ -898,16 +942,24 @@ def _descargar_apple(url, carpeta, codec):
         raise RuntimeError("FFmpeg no está configurado todavía.")
     if codec != "aac-legacy" and not _MP4DECRYPT:
         raise RuntimeError("Falta mp4decrypt: este codec necesita ese binario en la app.")
+    modo = codec if codec in ("alac-lossless", "alac-hires") else ""
+    if modo:
+        _instalar_parche_alac()
+    _MODO_ALAC.modo = modo
+    codec_gamdl = "alac" if modo else codec
     from gamdl.cli import main as gamdl_main
     # El temporal va con punto para que _archivos_audio lo ignore. gamdl escribe cada canción como
     # Artista/Álbum/NN Título, con sus etiquetas y su portada (apply_tags), y la app la ordena al importarla.
     args = ["--cookies-path", RUTA_COOKIES_APPLE, "--output-path", carpeta,
             "--temp-path", os.path.join(carpeta, ".tmp"), "--ffmpeg-path", _FFMPEG,
             "--mp4decrypt-path", _MP4DECRYPT or "mp4decrypt",
-            "--codec-song", codec, "--download-mode", "ytdlp", "--remux-mode", "ffmpeg",
+            "--codec-song", codec_gamdl, "--download-mode", "ytdlp", "--remux-mode", "ffmpeg",
             "--exclude-tags", "lyrics",     # solo letras sincronizadas (.lrc junto a la canción), sin las sin sincronizar
             "--no-exceptions", url]
-    return gamdl_main(args=args, standalone_mode=False)
+    try:
+        return gamdl_main(args=args, standalone_mode=False)
+    finally:
+        _MODO_ALAC.modo = ""
 
 
 # Etiquetas que debe tener cada canción de Apple para quedar ordenada en la biblioteca, con su portada

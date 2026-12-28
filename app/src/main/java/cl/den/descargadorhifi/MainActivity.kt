@@ -257,6 +257,8 @@ class MainActivity : Activity() {
     private val codecsApple = listOf(
         "AAC · con pérdida (siempre disponible)" to "aac-legacy",
         "ALAC · sin pérdida, hasta 24/192" to "alac",
+        "ALAC lossless · hasta 48 kHz" to "alac-lossless",
+        "ALAC hi-res · más de 48 kHz" to "alac-hires",
         "Dolby Atmos · E-AC-3, 768 kbps" to "atmos",
         "Dolby Digital · AC-3, 640 kbps" to "ac3",
     )
