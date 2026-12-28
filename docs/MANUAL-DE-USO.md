@@ -26,7 +26,7 @@ Abre **Ajustes** (el ícono de engranaje) y ve a la sección **Cuentas**. Conect
 ### Apple Music
 1. En el navegador de tu PC o teléfono, entra a music.apple.com con tu cuenta.
 2. Exporta las cookies de ese sitio con una extensión tipo «cookies.txt» (formato Netscape). Debe incluir la cookie `media-user-token`.
-3. Pega el contenido del archivo en el cuadro de texto de Apple Music y pulsa **Login Apple Music**.
+3. En Ajustes › Cuentas, pulsa **Elegir cookies.txt** y selecciona el archivo (también puedes pegar su contenido en el cuadro de texto). Luego pulsa **Login Apple Music**.
 4. Si la app responde con un error, revisa que tu cuenta tenga suscripción activa y que las cookies sean recientes.
 
 Las cuentas se guardan solo en el teléfono. Nunca se suben a ningún lado.

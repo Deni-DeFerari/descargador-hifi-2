@@ -59,6 +59,8 @@ class MainActivity : Activity() {
     private var visible = false
     private val ffmpegPath by lazy { applicationInfo.nativeLibraryDir + "/libffmpeg.so" }
     private val prefs by lazy { getSharedPreferences("descargador", MODE_PRIVATE) }
+    private val PEDIR_COOKIES_APPLE = 41
+    private var campoCookiesApple: EditText? = null
 
     /** Tarjetas ya dibujadas: se reutilizan para que la barra avance sin parpadeos. */
     private class Tarjeta(val vista: View, val firma: String, val barra: ProgressBar?, val avance: TextView?)
@@ -547,13 +549,15 @@ class MainActivity : Activity() {
         }, peso(1f))
         caja.addView(filaLogin, margenArriba(8))
         val cookiesApple = EditText(this).apply {
-            hint = "Apple Music: pega aquí tu cookies.txt de music.apple.com"
+            hint = "Apple Music: elige tu cookies.txt arriba o pega su contenido aquí"
             setHintTextColor(TENUE)
             setTextColor(TEXTO)
             minLines = 3
             maxLines = 8
         }
-        caja.addView(cookiesApple, margenArriba(10))
+        caja.addView(boton("📂  Elegir cookies.txt", SUPERFICIE2, chico = true) { elegirCookiesApple() }, margenArriba(10))
+        caja.addView(cookiesApple, margenArriba(6))
+        campoCookiesApple = cookiesApple
         caja.addView(boton("Login Apple Music", SUPERFICIE2, chico = true) {
             val v = cookiesApple.text.toString()
             ejecutar(resultado) { Cola.motor.callAttr("login_apple", v).toString() }
@@ -568,6 +572,33 @@ class MainActivity : Activity() {
             .setView(ScrollView(this).apply { addView(caja) })
             .setPositiveButton("Cerrar", null)
             .show()
+    }
+
+    /** Abre el selector de archivos del sistema para elegir el cookies.txt de music.apple.com. */
+    private fun elegirCookiesApple() {
+        val i = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
+            addCategory(Intent.CATEGORY_OPENABLE)
+            type = "*/*"   // algunos exploradores no reconocen text/plain en archivos .txt
+        }
+        startActivityForResult(i, PEDIR_COOKIES_APPLE)
+    }
+
+    /** Lee el archivo elegido y lo deja en el campo de cookies; el login sigue siendo un paso aparte. */
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        super.onActivityResult(requestCode, resultCode, data)
+        if (requestCode != PEDIR_COOKIES_APPLE || resultCode != RESULT_OK) return
+        val uri = data?.data ?: return
+        try {
+            val contenido = contentResolver.openInputStream(uri)?.bufferedReader()?.use { it.readText() }
+            if (contenido.isNullOrBlank()) {
+                toast("El archivo está vacío.")
+            } else {
+                campoCookiesApple?.setText(contenido.trim())
+                toast("Cookies cargadas. Pulsa «Login Apple Music».")
+            }
+        } catch (e: Exception) {
+            toast("No pude leer el archivo: ${e.message}")
+        }
     }
 
     private fun ejecutar(destino: TextView, tarea: () -> String) {
