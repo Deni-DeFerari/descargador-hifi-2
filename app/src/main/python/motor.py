@@ -223,7 +223,11 @@ _tidal_pendiente = None
 
 def _cargar_sesion_tidal(tidal):
     tidal.is_pkce = True
-    if not tidal.read(tidal.file_path) or not getattr(tidal.data, "access_token", None):
+    try:
+        leido = tidal.read(tidal.file_path)
+    except FileNotFoundError:
+        leido = False
+    if not leido or not getattr(tidal.data, "access_token", None):
         tidal.token_from_storage = False
         return False, "No hay sesión guardada de TIDAL. Haz login en Ajustes."
     tidal.token_from_storage = True
