@@ -58,6 +58,7 @@ class MainActivity : Activity() {
     private lateinit var titRevisar: TextView
     private lateinit var titBiblioteca: TextView
     private val tareas = Executors.newSingleThreadExecutor()
+    private var estadoAppleView: TextView? = null
     private var visible = false
     private val ffmpegPath by lazy { applicationInfo.nativeLibraryDir + "/libffmpeg.so" }
     private val prefs by lazy { getSharedPreferences("descargador", MODE_PRIVATE) }
@@ -179,6 +180,7 @@ class MainActivity : Activity() {
         visible = true
         Cola.oyentes.add(oyente)
         dibujar()
+        refrescarEstadoApple()
         abrirSiguiente()
     }
 
@@ -515,6 +517,19 @@ class MainActivity : Activity() {
 
     // ------------------------------------------------------------ Ajustes
 
+    /** Actualiza el estado de Apple Music en Ajustes: al abrirlo y al volver de la pantalla de login. */
+    private fun refrescarEstadoApple() {
+        val v = estadoAppleView ?: return
+        tareas.execute {
+            val st = try { Cola.motor.callAttr("login_apple_estado").toString() }
+                     catch (e: Exception) { "❌ Error: ${e.message}" }
+            runOnUiThread {
+                v.text = st
+                v.setTextColor(if (st.startsWith("✅")) VERDE else TENUE)
+            }
+        }
+    }
+
     private fun ajustes() {
         val caja = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
@@ -554,14 +569,8 @@ class MainActivity : Activity() {
         caja.addView(texto("Apple Music", 14f, TEXTO, true), margenArriba(14))
         val estadoApple = texto("Comprobando sesión…", 12f, TENUE)
         estadoApple.setTextIsSelectable(true)
-        tareas.execute {
-            val st = try { Cola.motor.callAttr("login_apple_estado").toString() }
-                     catch (e: Exception) { "❌ Error: ${e.message}" }
-            runOnUiThread {
-                estadoApple.text = st
-                estadoApple.setTextColor(if (st.startsWith("✅")) VERDE else TENUE)
-            }
-        }
+        estadoAppleView = estadoApple
+        refrescarEstadoApple()
         caja.addView(estadoApple, margenArriba(4))
         caja.addView(boton("Iniciar sesión Apple Music", SUPERFICIE2, chico = true) {
             startActivity(Intent(this, AppleLoginActivity::class.java))
