@@ -398,9 +398,8 @@ def login_apple_estado():
 
 
 def _ruta_mp4decrypt():
-    """Busca libmp4decrypt.so junto a libffmpeg.so, lo copia a un directorio escribible como
-    'mp4decrypt' (con +x) y agrega ese directorio a PATH. Así gamdl lo encuentra por nombre.
-    Devuelve la ruta al binario o '' si no existe."""
+    """Busca libmp4decrypt.so junto a libffmpeg.so (nativeLibraryDir, ejecutable), agrega
+    esa carpeta a PATH y devuelve la ruta al binario o '' si no existe."""
     base = os.path.dirname(_FFMPEG_PATH) if _FFMPEG_PATH else ""
     if not base:
         return ""
@@ -413,32 +412,15 @@ def _ruta_mp4decrypt():
     if not source:
         return ""
 
-    bin_dir = os.path.join(_gamdl_home(), "bin")
+    # Se usa el binario directamente desde nativeLibraryDir (ejecutable). Copiarlo a
+    # /storage/emulated/0 no sirve: el almacenamiento compartido no permite ejecutar archivos.
+    target = source
     try:
-        os.makedirs(bin_dir, exist_ok=True)
-    except OSError:
-        bin_dir = base
-    target = os.path.join(bin_dir, "mp4decrypt")
-
-    try:
-        need_copy = True
-        if os.path.isfile(target):
-            try:
-                if (os.path.getsize(target) == os.path.getsize(source)
-                        and os.path.getmtime(target) >= os.path.getmtime(source)):
-                    need_copy = False
-            except OSError:
-                need_copy = True
-        if need_copy:
-            shutil.copy2(source, target)
+        if not os.access(target, os.X_OK):
             os.chmod(target, 0o755)
-    except (OSError, shutil.Error):
-        target = source
-        try:
-            if not os.access(target, os.X_OK):
-                os.chmod(target, 0o755)
-        except OSError:
-            pass
+    except OSError:
+        pass
+    bin_dir = base
 
     for var, dirs in (("PATH", bin_dir), ("LD_LIBRARY_PATH", base)):
         if not dirs:
