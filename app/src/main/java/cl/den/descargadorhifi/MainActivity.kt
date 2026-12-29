@@ -272,8 +272,14 @@ class MainActivity : Activity() {
     }
 
     private fun agregarTodos(texto: String, codec: String = "aac-legacy") {
-        val urls = Cola.normalizarUrls(texto)
-        if (urls.isEmpty()) { toast("No encontré un enlace de TIDAL, Qobuz o Apple Music"); return }
+        val todas = Cola.normalizarUrls(texto)
+        // La biblioteca de Apple Music (/library/) no es compatible: no se agrega como trabajo
+        val urls = todas.filter { !it.contains("/library/", true) }
+        if (urls.isEmpty()) {
+            toast(if (todas.isNotEmpty()) "La biblioteca de Apple Music no es compatible; usa el enlace del álbum"
+                  else "No encontré un enlace de TIDAL, Qobuz o Apple Music")
+            return
+        }
         val agregados = urls.count { Cola.agregar(it, codec) != null }
         val repetidos = urls.size - agregados
         toast(when {
@@ -394,6 +400,7 @@ class MainActivity : Activity() {
             }
             Estado.LISTO, Estado.EN_ANALISIS, Estado.IMPORTANDO -> {
                 caja.addView(insignia(t), margenArriba(8))
+                if (t.archivos > 0) caja.addView(texto("${t.archivos} archivo(s) de audio", 12f, TENUE), margenArriba(4))
                 if (t.detalleCalidad.isNotBlank()) caja.addView(desplegable(t.detalleCalidad), margenArriba(4))
                 if (t.estado == Estado.IMPORTANDO) caja.addView(texto("Importando a la Biblioteca…", 12f, ORO), margenArriba(6))
                 if (t.estado == Estado.EN_ANALISIS) caja.addView(texto("Abierta en el Separador: cuando termines, impórtala o descártala.", 12f, TENUE), margenArriba(6))

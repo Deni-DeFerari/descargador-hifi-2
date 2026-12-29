@@ -39,6 +39,7 @@ object Cola {
         @Volatile var biblioteca = ""       // carpeta del álbum ya importado
         @Volatile var validacion = ""       // igual · menor · sin_datos · sin_comparar
         @Volatile var resumen = ""          // resumen de la validación de calidad
+        @Volatile var archivos = 0          // pistas de audio descargadas
         @Volatile var detalleCalidad = ""
         @Volatile var fase = ""
         @Volatile var porcentaje = -1
@@ -157,6 +158,7 @@ object Cola {
                 t.resumen = r.optString("resumen")
                 t.detalleCalidad = r.optString("detalle")
                 t.detalle = r.optString("avisos")
+                t.archivos = r.optInt("archivos", 0)
                 t.porcentaje = 100
                 t.estado = Estado.LISTO
                 when {
@@ -299,6 +301,7 @@ object Cola {
                     titulo = o.optString("titulo", id)
                     validacion = o.optString("validacion")
                     resumen = o.optString("resumen")
+                    archivos = o.optInt("archivos", 0)
                     detalleCalidad = o.optString("detalle")
                     porcentaje = 100
                 })
