@@ -1070,6 +1070,11 @@ def descargar(id_trabajo, url, codec="aac-legacy"):
     if _cancelado(id_trabajo):
         descartar(id_trabajo)
         return _json(ok=False, cancelado=True, mensaje="Cancelada.")
+    if servicio == "apple" and not ok:
+        # Antes se ignoraba el fallo cuando ya había archivos: una canción sin audio salía como «completa».
+        shutil.rmtree(carpeta, ignore_errors=True)
+        _fase(id_trabajo, fase="Error")
+        return _json(ok=False, mensaje=texto or "Apple Music no entregó el audio de la descarga.")
     archivos = sorted(_archivos_audio(carpeta))
     if not archivos:
         shutil.rmtree(carpeta, ignore_errors=True)  # nada que conservar: la carpeta queda limpia
