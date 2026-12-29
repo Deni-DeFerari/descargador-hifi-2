@@ -83,10 +83,6 @@ class MainActivity : Activity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         Cola.iniciar(this)
-        // Asegura _FFMPEG_PATH para que _ruta_mp4decrypt() encuentre libmp4decrypt.so junto a libffmpeg.so
-        tareas.execute {
-            runCatching { Cola.motor.callAttr("configurar_herramientas", ffmpegPath) }
-        }
 
         window.statusBarColor = FONDO
         window.navigationBarColor = FONDO

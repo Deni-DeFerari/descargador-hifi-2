@@ -79,9 +79,13 @@ object Cola {
         motor = Python.getInstance().getModule("motor")
         val ffmpeg = app.applicationInfo.nativeLibraryDir + "/libffmpeg.so"
         serie.execute {
-            val mp4decrypt = app.applicationInfo.nativeLibraryDir + "/libmp4decrypt.so"
-            try { motor.callAttr("configurar_herramientas", ffmpeg, mp4decrypt) } catch (_: Throwable) {}
-            configurado.countDown()
+            try {
+                motor.callAttr("configurar_herramientas", ffmpeg)
+            } catch (e: Throwable) {
+                android.util.Log.e("Cola", "configurar_herramientas falló", e)
+            } finally {
+                configurado.countDown()
+            }
         }
         serie.execute { cargarPendientes() }   // una vez por proceso: lo que quedó sin importar
         reloj.scheduleWithFixedDelay({ sondear() }, 1500, 1500, TimeUnit.MILLISECONDS)

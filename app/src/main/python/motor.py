@@ -497,6 +497,8 @@ def _descargar_apple(id_trabajo, url, carpeta):
     ok, motivo = _apple_conectado()
     if not ok:
         raise RuntimeError(motivo)
+    if not _FFMPEG_PATH:
+        raise RuntimeError("Herramientas no configuradas todavía; reabre la app e inténtalo de nuevo.")
     mp4decrypt = _ruta_mp4decrypt()
     if not mp4decrypt:
         raise RuntimeError(
