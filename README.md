@@ -20,7 +20,7 @@ App Android para descargar música de TIDAL, Qobuz y Apple Music directo a la bi
 ## Requisitos
 
 - Cuenta activa en TIDAL, Qobuz o Apple Music. Para la calidad máxima, la suscripción debe incluirla.
-- Para Apple Music: exportar las cookies de music.apple.com con una extensión tipo «cookies.txt» (formato Netscape) y pegarlas en Ajustes › Cuentas. Las cookies deben incluir `media-user-token`.
+- Para Apple Music: inicia sesión con tu correo y clave de Apple Account desde Ajustes › Apple Music. Si Apple pide un código de verificación, la app te lo pedirá.
 
 ## Compilar
 

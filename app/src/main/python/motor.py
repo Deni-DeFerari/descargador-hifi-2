@@ -1,6 +1,6 @@
 """Motor de descargas para Android (Chaquopy).
 
-TIDAL y Qobuz van por tidaler / qobuz-cli. Apple Music va por gamdl 2.4.2 (cookies de music.apple.com + Widevine + mp4decrypt).
+TIDAL y Qobuz van por tidaler / qobuz-cli. Apple Music va por gamdl 5.0 (sesión de Apple Account en apple-auth.json).
 Cada descarga es un "trabajo" en su propio hilo (hasta 5 a la vez), se guarda en
 DescargasHiFi/pendientes/<id>, se valida contra la calidad de origen y se importa a la
 Biblioteca; después su carpeta se borra.
@@ -348,7 +348,7 @@ def login_qobuz(token):
     return _formatear(ok, texto)
 
 
-# ---------------------------------------------------------------- Apple Music (gamdl)
+# ---------------------------------------------------------------- Apple Music (gamdl 5.0)
 _APPLE_LOCK = threading.Lock()
 
 
@@ -360,39 +360,86 @@ def _gamdl_home():
     return home
 
 
-def _apple_cookies_file():
-    return os.path.join(_gamdl_home(), "cookies.txt")
+def _apple_auth_path():
+    """Archivo de sesión de Apple Account (formato de gamdl 5.0)."""
+    return os.path.join(_gamdl_home(), ".gamdl", "apple-auth.json")
 
 
 def _apple_conectado():
-    p = _apple_cookies_file()
-    if not os.path.isfile(p):
+    if not os.path.isfile(_apple_auth_path()):
         return False, "No hay sesión de Apple Music. Inicia sesión en Ajustes."
-    with open(p, encoding="utf-8", errors="replace") as f:
-        if "media-user-token" not in f.read():
-            return False, "La sesión de Apple Music venció. Inicia sesión de nuevo en Ajustes."
     return True, ""
 
 
-def login_apple_cookies(cabecera):
-    """Guarda las cookies de music.apple.com (texto 'k=v; k2=v2' de la WebView) en formato Netscape."""
-    pares = []
-    for parte in (cabecera or "").split(";"):
-        if "=" in parte:
-            k, v = parte.strip().split("=", 1)
-            if k and v:
-                pares.append((k, v))
-    if not any(k == "media-user-token" for k, _ in pares):
-        return _json(ok=False, mensaje="No se encontró la sesión (media-user-token). Termina de iniciar sesión en Apple Music.")
-    lineas = ["# Netscape HTTP Cookie File"]
-    for k, v in pares:
-        lineas.append(f".music.apple.com\tTRUE\t/\tTRUE\t0\t{k}\t{v}")
-    with open(_apple_cookies_file(), "w", encoding="utf-8") as f:
-        f.write("\n".join(lineas) + "\n")
-    return _json(ok=True, mensaje="Sesión de Apple Music guardada.")
+# Estado del login de Apple Account. El login corre en un hilo: cuando Apple pide el código
+# de dos factores, el hilo espera a que la app lo entregue con login_apple_codigo().
+_LOGIN_APPLE = {"estado": "inactivo", "codigo": None, "evento": None}
+
+
+def _login_apple_hilo(email, password):
+    import asyncio
+    from contextlib import AsyncExitStack
+    from gamdl.api import AppleMusicApi
+
+    async def credenciales():
+        return email, password
+
+    async def codigo_2fa():
+        _LOGIN_APPLE["estado"] = "esperando_codigo"
+        _LOGIN_APPLE["evento"] = threading.Event()
+        await asyncio.to_thread(_LOGIN_APPLE["evento"].wait, 600)
+        _LOGIN_APPLE["estado"] = "en_curso"
+        return _LOGIN_APPLE["codigo"] or ""
+
+    async def principal():
+        async with AsyncExitStack() as stack:
+            await stack.enter_async_context(await AppleMusicApi.from_apple_auth(
+                _apple_auth_path(),
+                get_credentials=credenciales,
+                get_2fa_code=codigo_2fa,
+                sign_in_again=True,
+            ))
+
+    try:
+        asyncio.run(principal())
+        _LOGIN_APPLE["estado"] = "ok"
+    except Exception as e:
+        _LOGIN_APPLE["estado"] = f"error: {e}"
+
+
+def login_apple_iniciar(email, password):
+    """Inicia sesión con correo y clave de Apple Account, como 'gamdl auth' de gamdl 5.0."""
+    if _LOGIN_APPLE["estado"] in ("en_curso", "esperando_codigo"):
+        return _json(ok=True, mensaje="Ya hay un inicio de sesión en curso.")
+    if not (email or "").strip() or not password:
+        return _json(ok=False, mensaje="Escribe el correo y la clave de Apple Account.")
+    os.makedirs(os.path.dirname(_apple_auth_path()), exist_ok=True)
+    _LOGIN_APPLE["estado"] = "en_curso"
+    _LOGIN_APPLE["codigo"] = None
+    threading.Thread(target=_login_apple_hilo, args=(email.strip(), password), daemon=True).start()
+    return _json(ok=True, mensaje="Iniciando sesión…")
+
+
+def login_apple_codigo(codigo):
+    """Entrega el código de verificación de dos factores que Apple pidió."""
+    if _LOGIN_APPLE["estado"] != "esperando_codigo" or _LOGIN_APPLE["evento"] is None:
+        return _json(ok=False, mensaje="Apple no está pidiendo un código ahora.")
+    _LOGIN_APPLE["codigo"] = (codigo or "").strip()
+    _LOGIN_APPLE["evento"].set()
+    return _json(ok=True, mensaje="Código enviado.")
 
 
 def login_apple_estado():
+    """Estado para la pantalla de login (PIDE_CODIGO / EN_CURSO) y texto para Ajustes."""
+    estado = _LOGIN_APPLE["estado"]
+    if estado == "esperando_codigo":
+        return "PIDE_CODIGO"
+    if estado == "en_curso":
+        return "EN_CURSO"
+    if estado == "ok":
+        return "✅ Sesión de Apple Music activa."
+    if estado.startswith("error"):
+        return "❌ " + estado
     ok, motivo = _apple_conectado()
     return "✅ Sesión de Apple Music activa." if ok else f"❌ {motivo}"
 
@@ -475,31 +522,21 @@ def _origen_apple(url):
     }
 
 
-_CODEC_APPLE = {"auto": "alac", "alac": "alac", "atmos": "atmos", "aac": "aac-legacy"}
+_CODEC_APPLE = {"auto": "alac,aac", "alac": "alac,aac", "atmos": "atmos,alac,aac", "aac": "aac"}
 
 
 def _descargar_apple(id_trabajo, url, carpeta, codec="auto"):
-    """Descarga con gamdl 2.4.2 (CLI en proceso). Serializado: una descarga a la vez."""
+    """Descarga con gamdl 5.0 (CLI en proceso). Serializado: una descarga a la vez."""
     ok, motivo = _apple_conectado()
     if not ok:
         raise RuntimeError(motivo)
-    if not _FFMPEG_PATH:
-        raise RuntimeError("Herramientas no configuradas todavía; reabre la app e inténtalo de nuevo.")
-    mp4decrypt = _ruta_mp4decrypt()
-    if not mp4decrypt:
-        raise RuntimeError(
-            "No se encontró libmp4decrypt.so junto a libffmpeg.so. "
-            "Verifica jniLibs/arm64-v8a/libmp4decrypt.so y libc++_shared.so."
-        )
     args = [
-        url,
-        "--cookies-path", _apple_cookies_file(),
-        "--output-path", carpeta,
+        "--no-config",
+        "rip", url,
+        "--apple-auth-path", _apple_auth_path(),
+        "--output-dir", carpeta,
         "--temp-path", os.path.join(_gamdl_home(), "temp"),
-        "--mp4decrypt-path", mp4decrypt,
-        "--ffmpeg-path", _FFMPEG_PATH,
-        "--codec-song", _CODEC_APPLE.get(codec, "alac"),
-        "--no-config-file",
+        "--song-codec-priority", _CODEC_APPLE.get(codec, "alac,aac"),
         "--overwrite",
     ]
     with _APPLE_LOCK:

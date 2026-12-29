@@ -66,8 +66,8 @@ chaquopy {
             install("tidaler==0.1.8")
             // qobuz-cli 0.0.2 no fija versiones, por eso es la única que convive con tidaler.
             install("qobuz-cli==0.0.2")
-            // Apple Music: gamdl 2.4.2 va copiado en app/src/main/python/gamdl (con regex de token/bundle actualizadas).
-            // Aquí solo sus dependencias, sin instalar el paquete gamdl desde PyPI.
+            // Apple Music: gamdl 5.0 compilado para Android (wheel local con su módulo Rust).
+            install("libs/gamdl-5.0-1-cp312-cp312-android_24_arm64_v8a.whl")
             install("click")
             install("colorama")
             install("inquirerpy")

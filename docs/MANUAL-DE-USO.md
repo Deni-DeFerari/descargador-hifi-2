@@ -25,9 +25,9 @@ Abre **Ajustes** (el ícono de engranaje) y ve a la sección **Cuentas**. Conect
 
 ### Apple Music
 1. En el navegador de tu PC o teléfono, entra a music.apple.com con tu cuenta.
-2. Exporta las cookies de ese sitio con una extensión tipo «cookies.txt» (formato Netscape). Debe incluir la cookie `media-user-token`.
-3. En Ajustes › Cuentas, pulsa **Elegir cookies.txt** y selecciona el archivo (también puedes pegar su contenido en el cuadro de texto). Luego pulsa **Login Apple Music**.
-4. Si la app responde con un error, revisa que tu cuenta tenga suscripción activa y que las cookies sean recientes.
+2. En Ajustes, pulsa **Iniciar sesión Apple Music** e ingresa tu correo y clave de Apple Account.
+3. Si Apple pide un código de verificación, la misma pantalla te lo pedirá. Escríbelo y pulsa **Enviar código**.
+4. Si la app responde con un error, revisa que tu cuenta tenga suscripción activa y que el correo y la clave sean correctos.
 
 Las cuentas se guardan solo en el teléfono. Nunca se suben a ningún lado.
 
@@ -104,8 +104,8 @@ Al pulsar **🗑 Vaciar** se cancelan las descargas en curso, se borra de Descar
 ## 8. Problemas frecuentes
 
 - **«No hay sesión de Apple Music»:** conecta Apple Music en Ajustes › Cuentas.
-- **«Falta media-user-token»:** exportaste las cookies sin estar conectado a Apple Music. Entra a music.apple.com y vuelve a exportarlas.
-- **«No pude comprobar la sesión de Apple Music»:** revisa la conexión a internet y que las cookies sean recientes.
+- **«No hay sesión de Apple Music»:** inicia sesión de nuevo desde Ajustes.
+- **«Apple Music authentication could not be validated»:** revisa la conexión a internet y que el correo y la clave estén bien escritos.
 - **«FFmpeg no está configurado todavía»:** reinicia la app. Si sigue, pulsa **🔍 Probar FFmpeg** en Ajustes.
 - **«Falta mp4decrypt»:** la APK no trae ese binario. Instala la versión más reciente.
 - **Una canción aparece sin portada:** la app lo indica en el detalle. Vuelve a descargar la descarga con **↻ Desde cero**.

@@ -1,63 +1,133 @@
 package cl.den.descargadorhifi
 
-import android.annotation.SuppressLint
 import android.app.Activity
 import android.os.Bundle
-import android.webkit.CookieManager
-import android.webkit.WebView
-import android.webkit.WebViewClient
+import android.os.Handler
+import android.os.Looper
+import android.text.InputType
+import android.view.View
+import android.view.ViewGroup
+import android.widget.Button
+import android.widget.EditText
+import android.widget.LinearLayout
+import android.widget.TextView
 import android.widget.Toast
 import com.chaquo.python.Python
 import org.json.JSONObject
 
-/** Inicio de sesión de Apple Music dentro de la app: al terminar, pasa las cookies a gamdl. */
+/** Login de Apple Account dentro de la app, como gamdl 5.0: correo, clave y código 2FA si Apple lo pide. */
 class AppleLoginActivity : Activity() {
-    private lateinit var web: WebView
-    @Volatile private var guardando = false
+    private val main = Handler(Looper.getMainLooper())
+    private lateinit var email: EditText
+    private lateinit var clave: EditText
+    private lateinit var codigo: EditText
+    private lateinit var boton: Button
+    private lateinit var botonCodigo: Button
+    private lateinit var estado: TextView
 
-    @SuppressLint("SetJavaScriptEnabled")
-    override fun onCreate(savedInstanceState: Bundle?) {
-        super.onCreate(savedInstanceState)
-        val cookies = CookieManager.getInstance()
-        cookies.setAcceptCookie(true)
-        web = WebView(this)
-        cookies.setAcceptThirdPartyCookies(web, true)
-        web.settings.javaScriptEnabled = true
-        web.settings.domStorageEnabled = true
-        // Apple puede rechazar el user-agent de WebView («; wv»): se usa uno de Chrome
-        web.settings.userAgentString = web.settings.userAgentString
-            .replace("; wv", "")
-            .replace("Version/4.0 ", "")
-        web.webViewClient = object : WebViewClient() {
-            override fun onPageFinished(view: WebView?, url: String?) {
-                if (guardando) return
-                val cabecera = cookies.getCookie("https://music.apple.com") ?: return
-                if (!cabecera.contains("media-user-token=")) return
-                guardando = true
-                Thread {
-                    val raw = try {
-                        Python.getInstance().getModule("motor")
-                            .callAttr("login_apple_cookies", cabecera).toString()
-                    } catch (e: Throwable) {
-                        JSONObject().put("ok", false).put("mensaje", e.message ?: "error").toString()
-                    }
-                    this@AppleLoginActivity.runOnUiThread {
-                        val ok = try { JSONObject(raw).optBoolean("ok", false) } catch (_: Exception) { false }
-                        Toast.makeText(
-                            this@AppleLoginActivity,
-                            if (ok) "Sesión de Apple Music guardada" else "No se pudo guardar la sesión de Apple Music",
-                            Toast.LENGTH_LONG
-                        ).show()
-                        if (ok) this@AppleLoginActivity.finish() else guardando = false
-                    }
-                }.start()
-            }
+    private fun motor() = Python.getInstance().getModule("motor")
+
+    private val ciclo = object : Runnable {
+        override fun run() {
+            Thread {
+                val st = try { motor().callAttr("login_apple_estado").toString() }
+                         catch (e: Throwable) { "❌ ${e.message}" }
+                main.post { procesar(st) }
+            }.start()
         }
-        setContentView(web)
-        web.loadUrl("https://music.apple.com/")
     }
 
-    override fun onBackPressed() {
-        if (this::web.isInitialized && web.canGoBack()) web.goBack() else super.onBackPressed()
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        val caja = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(48, 48, 48, 48)
+        }
+        email = EditText(this).apply {
+            hint = "Correo de Apple Account"
+            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_EMAIL_ADDRESS
+        }
+        clave = EditText(this).apply {
+            hint = "Clave"
+            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD
+        }
+        codigo = EditText(this).apply {
+            hint = "Código de verificación"
+            inputType = InputType.TYPE_CLASS_NUMBER
+            visibility = View.GONE
+        }
+        estado = TextView(this).apply { setPadding(0, 24, 0, 24) }
+        boton = Button(this).apply {
+            text = "Iniciar sesión"
+            setOnClickListener { iniciar() }
+        }
+        botonCodigo = Button(this).apply {
+            text = "Enviar código"
+            visibility = View.GONE
+            setOnClickListener { enviarCodigo() }
+        }
+        listOf<View>(email, clave, codigo, boton, botonCodigo, estado).forEach {
+            caja.addView(it, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+        }
+        setContentView(caja)
+    }
+
+    private fun iniciar() {
+        val correo = email.text.toString().trim()
+        val pass = clave.text.toString()
+        boton.isEnabled = false
+        estado.text = "Iniciando sesión…"
+        Thread {
+            val raw = try { motor().callAttr("login_apple_iniciar", correo, pass).toString() }
+                      catch (e: Throwable) { JSONObject().put("ok", false).put("mensaje", e.message ?: "error").toString() }
+            main.post {
+                val json = try { JSONObject(raw) } catch (_: Exception) { JSONObject() }
+                if (json.optBoolean("ok", false)) {
+                    main.post(ciclo)
+                } else {
+                    estado.text = json.optString("mensaje", "No se pudo iniciar sesión")
+                    boton.isEnabled = true
+                }
+            }
+        }.start()
+    }
+
+    private fun enviarCodigo() {
+        val c = codigo.text.toString().trim()
+        botonCodigo.isEnabled = false
+        Thread {
+            try { motor().callAttr("login_apple_codigo", c) } catch (_: Throwable) { }
+            main.post { botonCodigo.isEnabled = true }
+        }.start()
+    }
+
+    private fun procesar(st: String) {
+        when {
+            st == "PIDE_CODIGO" -> {
+                codigo.visibility = View.VISIBLE
+                botonCodigo.visibility = View.VISIBLE
+                estado.text = "Apple pide un código de verificación."
+                main.postDelayed(ciclo, 1000)
+            }
+            st == "EN_CURSO" -> {
+                estado.text = "Iniciando sesión…"
+                main.postDelayed(ciclo, 1000)
+            }
+            st.startsWith("✅") -> {
+                Toast.makeText(this, "Sesión de Apple Music guardada", Toast.LENGTH_LONG).show()
+                finish()
+            }
+            else -> {
+                estado.text = st
+                codigo.visibility = View.GONE
+                botonCodigo.visibility = View.GONE
+                boton.isEnabled = true
+            }
+        }
+    }
+
+    override fun onDestroy() {
+        main.removeCallbacks(ciclo)
+        super.onDestroy()
     }
 }
