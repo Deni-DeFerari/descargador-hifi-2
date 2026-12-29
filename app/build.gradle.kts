@@ -66,8 +66,16 @@ chaquopy {
             install("tidaler==0.1.8")
             // qobuz-cli 0.0.2 no fija versiones, por eso es la única que convive con tidaler.
             install("qobuz-cli==0.0.2")
-            // Apple Music: gamdl 2.4.2 es Python puro (descifra con FFmpeg). pywidevine usa Crypto (pycryptodome compilado arriba).
-            install("gamdl==2.4.2")
+            // Apple Music: gamdl 2.4.2 va copiado en app/src/main/python/gamdl (con regex de token/bundle actualizadas).
+            // Aquí solo sus dependencias, sin instalar el paquete gamdl desde PyPI.
+            install("click")
+            install("colorama")
+            install("inquirerpy")
+            install("m3u8")
+            install("mutagen")
+            install("pillow")
+            install("pywidevine")
+            install("yt-dlp")
         }
     }
 }
