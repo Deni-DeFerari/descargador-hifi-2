@@ -153,17 +153,20 @@ class DownloaderSong:
         if playlist is None:
             return stream_info
         stream_info.stream_url = m3u8_obj.base_uri + playlist["uri"]
-        variant_id = playlist["stream_info"]["stable_variant_id"]
-        if variant_id not in asset_infos:
-            self._volcar_m3u8_debug(m3u8_url, m3u8_obj, variant_id, asset_infos)
+        # Apple ya no usa el stable_variant_id como clave de audioAssetMetadata (son hashes).
+        # El grupo de audio del playlist (AUDIO="audio-alac-stereo-48000-24") sí coincide con GROUP-ID.
+        group_id = playlist["stream_info"].get("audio")
+        asset = next(
+            (a for a in asset_infos.values() if a.get("GROUP-ID") == group_id),
+            None,
+        )
+        if asset is None:
+            self._volcar_m3u8_debug(m3u8_url, m3u8_obj, group_id, asset_infos)
             if not asset_infos:
                 raise RuntimeError("Apple no entregó metadatos de audio (audioAssetMetadata) para esta pista.")
-            logger.warning(
-                "stable_variant_id %s no está en los metadatos; uso la primera entrada disponible.",
-                variant_id,
-            )
-            variant_id = next(iter(asset_infos))
-        drm_ids = asset_infos[variant_id]["AUDIO-SESSION-KEY-IDS"]
+            logger.warning("Grupo %s no está en los metadatos; uso la primera entrada.", group_id)
+            asset = next(iter(asset_infos.values()))
+        drm_ids = asset["AUDIO-SESSION-KEY-IDS"]
         widevine_pssh, playready_pssh, fairplay_key = (
             self.get_widevine_pssh(drm_infos, drm_ids),
             self.get_playready_pssh(drm_infos, drm_ids),
@@ -181,7 +184,7 @@ class DownloaderSong:
         try:
             with open(DEBUG_M3U8_PATH, "w", encoding="utf-8") as f:
                 f.write(f"URL: {m3u8_url}\n")
-                f.write(f"stable_variant_id buscado: {variant_id}\n")
+                f.write(f"grupo buscado: {variant_id}\n")
                 f.write(f"claves en audioAssetMetadata: {list(asset_infos.keys())}\n\n")
                 f.write(json.dumps(asset_infos, indent=2, ensure_ascii=False) + "\n\n")
                 f.write(m3u8_obj.dumps())
