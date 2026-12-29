@@ -554,7 +554,7 @@ def _descargar_apple(id_trabajo, url, carpeta, codec="auto"):
         "--overwrite",
     ]
     with _APPLE_LOCK:
-        from gamdl.cli import main as gamdl_main
+        from gamdl.cli.main import main as gamdl_main
         return gamdl_main(args=args, prog_name="gamdl", standalone_mode=False)
 
 
