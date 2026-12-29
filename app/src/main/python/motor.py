@@ -1,6 +1,6 @@
 """Motor de descargas para Android (Chaquopy).
 
-TIDAL y Qobuz van por tidaler / qobuz-cli. Apple Music va por gamdl 5.x (con Widevine + mp4decrypt).
+TIDAL y Qobuz van por tidaler / qobuz-cli. Apple Music va por gamdl 2.4.2 (cookies de music.apple.com + Widevine + mp4decrypt).
 Cada descarga es un "trabajo" en su propio hilo (hasta 5 a la vez), se guarda en
 DescargasHiFi/pendientes/<id>, se valida contra la calidad de origen y se importa a la
 Biblioteca; después su carpeta se borra.
@@ -356,19 +356,36 @@ def _gamdl_home():
     return home
 
 
-def _apple_auth_file():
-    return os.path.join(_gamdl_home(), ".gamdl", "apple-auth.json")
-
-
-def _apple_config_file():
-    return os.path.join(_gamdl_home(), ".gamdl", "config.json")
+def _apple_cookies_file():
+    return os.path.join(_gamdl_home(), "cookies.txt")
 
 
 def _apple_conectado():
-    p = _apple_auth_file()
-    if not os.path.isfile(p) or os.path.getsize(p) == 0:
-        return False, "No hay sesión de Apple Music. Inicia sesión con 'gamdl auth' en Ajustes."
+    p = _apple_cookies_file()
+    if not os.path.isfile(p):
+        return False, "No hay sesión de Apple Music. Inicia sesión en Ajustes."
+    with open(p, encoding="utf-8", errors="replace") as f:
+        if "media-user-token" not in f.read():
+            return False, "La sesión de Apple Music venció. Inicia sesión de nuevo en Ajustes."
     return True, ""
+
+
+def login_apple_cookies(cabecera):
+    """Guarda las cookies de music.apple.com (texto 'k=v; k2=v2' de la WebView) en formato Netscape."""
+    pares = []
+    for parte in (cabecera or "").split(";"):
+        if "=" in parte:
+            k, v = parte.strip().split("=", 1)
+            if k and v:
+                pares.append((k, v))
+    if not any(k == "media-user-token" for k, _ in pares):
+        return _json(ok=False, mensaje="No se encontró la sesión (media-user-token). Termina de iniciar sesión en Apple Music.")
+    lineas = ["# Netscape HTTP Cookie File"]
+    for k, v in pares:
+        lineas.append(f".music.apple.com\tTRUE\t/\tTRUE\t0\t{k}\t{v}")
+    with open(_apple_cookies_file(), "w", encoding="utf-8") as f:
+        f.write("\n".join(lineas) + "\n")
+    return _json(ok=True, mensaje="Sesión de Apple Music guardada.")
 
 
 def login_apple_estado():
@@ -428,26 +445,6 @@ def _ruta_mp4decrypt():
     return target
 
 
-def _escribir_config_apple(output_path, mp4decrypt_path):
-    """Mezcla config.json de gamdl con nuestros valores."""
-    ruta = _apple_config_file()
-    actual = {}
-    if os.path.isfile(ruta):
-        try:
-            with open(ruta, encoding="utf-8") as f:
-                actual = json.load(f) or {}
-        except (OSError, ValueError):
-            actual = {}
-    actual.update({
-        "output_path": output_path,
-        "song_codec_priority": ["alac", "atmos", "aac"],
-        "mp4decrypt_path": mp4decrypt_path,
-        "overwrite": True,
-    })
-    with open(ruta, "w", encoding="utf-8") as f:
-        json.dump(actual, f, ensure_ascii=False, indent=2)
-
-
 def _origen_apple(url):
     """Cuenta pistas vía iTunes Lookup API (gratis, sin auth). No da calidad por pista."""
     import urllib.request
@@ -492,8 +489,11 @@ def _origen_apple(url):
     }
 
 
-def _descargar_apple(id_trabajo, url, carpeta):
-    """Descarga con gamdl CLI. Serializado (config + auth globales)."""
+_CODEC_APPLE = {"auto": "alac", "alac": "alac", "atmos": "atmos", "aac": "aac-legacy"}
+
+
+def _descargar_apple(id_trabajo, url, carpeta, codec="auto"):
+    """Descarga con gamdl 2.4.2 (CLI en proceso). Serializado: una descarga a la vez."""
     ok, motivo = _apple_conectado()
     if not ok:
         raise RuntimeError(motivo)
@@ -503,15 +503,22 @@ def _descargar_apple(id_trabajo, url, carpeta):
     if not mp4decrypt:
         raise RuntimeError(
             "No se encontró libmp4decrypt.so junto a libffmpeg.so. "
-            "Sin mp4decrypt, gamdl deja los .m4a vacíos (~50 kB). "
             "Verifica jniLibs/arm64-v8a/libmp4decrypt.so y libc++_shared.so."
         )
-    _escribir_config_apple(carpeta, mp4decrypt)
+    args = [
+        url,
+        "--cookies-path", _apple_cookies_file(),
+        "--output-path", carpeta,
+        "--temp-path", os.path.join(_gamdl_home(), "temp"),
+        "--mp4decrypt-path", mp4decrypt,
+        "--ffmpeg-path", _FFMPEG_PATH,
+        "--codec-song", _CODEC_APPLE.get(codec, "alac"),
+        "--no-config-file",
+        "--overwrite",
+    ]
     with _APPLE_LOCK:
-        from gamdl.cli import app as gamdl_app
-        # No se pasa --no-exceptions: queremos ver los errores por pista.
-        args = ["rip", url, "--output-path", carpeta]
-        return gamdl_app(args=args, prog_name="gamdl", standalone_mode=False)
+        from gamdl.cli import main as gamdl_main
+        return gamdl_main(args=args, prog_name="gamdl", standalone_mode=False)
 
 
 def _tiene_audio_real(ruta):
@@ -531,182 +538,6 @@ def _tiene_audio_real(ruta):
         return dur > 1.0 and (br > 0 or sr > 0)
     except Exception:
         return False
-
-
-# ---------------------------------------------------------------- gamdl auth interactivo
-_APPLE_AUTH_LOCK = threading.Lock()
-_APPLE_AUTH = {
-    "hilo": None,
-    "evento_pregunta": threading.Event(),
-    "evento_respuesta": threading.Event(),
-    "pregunta": "",
-    "oculto": False,
-    "respuesta": None,
-    "terminado": False,
-    "ok": False,
-    "salida": "",
-    "error": "",
-}
-
-
-def _apple_pedir_entrada(prompt="", oculto=False):
-    """gamdl auth llama aquí cuando necesita un dato. Bloquea el hilo hasta que Kotlin responda."""
-    texto = re.sub(r"\[/?[^\]]+\]", "", str(prompt or "")).strip()
-    _APPLE_AUTH["pregunta"] = texto
-    _APPLE_AUTH["oculto"] = bool(oculto)
-    _APPLE_AUTH["respuesta"] = None
-    _APPLE_AUTH["evento_respuesta"].clear()
-    _APPLE_AUTH["evento_pregunta"].set()
-    if not _APPLE_AUTH["evento_respuesta"].wait(timeout=300):
-        raise EOFError("Tiempo agotado esperando respuesta de Apple Music.")
-    r = _APPLE_AUTH["respuesta"]
-    if r is None:
-        raise EOFError("Login de Apple Music cancelado.")
-    return r
-
-
-class _StdinInteractivoApple(io.StringIO):
-    encoding = "utf-8"
-
-    def isatty(self):
-        return True
-
-    def readline(self, *args, **kwargs):
-        return _apple_pedir_entrada("", False) + "\n"
-
-
-def _hilo_gamdl_auth():
-    originales = {}
-    stdin_orig = sys.stdin
-    _ct = None
-    try:
-        _gamdl_home()
-        import click
-        import click.termui as _ct_mod
-        _ct = _ct_mod
-        import typer
-
-        originales["input"] = builtins.input
-        originales["getpass"] = _getpass_mod.getpass
-        originales["click_prompt"] = getattr(click, "prompt", None)
-        originales["click_confirm"] = getattr(click, "confirm", None)
-        originales["typer_prompt"] = getattr(typer, "prompt", None)
-        originales["ct_visible"] = getattr(_ct, "visible_prompt_func", None)
-        originales["ct_hidden"] = getattr(_ct, "hidden_prompt_func", None)
-
-        builtins.input = lambda prompt="": _apple_pedir_entrada(prompt, False)
-        _getpass_mod.getpass = lambda prompt="", stream=None: _apple_pedir_entrada(prompt, True)
-
-        if originales["click_prompt"] is not None:
-            click.prompt = lambda text, default=None, hide_input=False, **kw: _apple_pedir_entrada(text, hide_input)
-        if originales["click_confirm"] is not None:
-            click.confirm = lambda text, default=False, **kw: _apple_pedir_entrada(text, False).lower().startswith(("s", "y"))
-        if originales["typer_prompt"] is not None:
-            typer.prompt = lambda text, hide_input=False, **kw: _apple_pedir_entrada(text, hide_input)
-        if originales["ct_visible"] is not None:
-            _ct.visible_prompt_func = lambda prompt="": _apple_pedir_entrada(prompt, False)
-        if originales["ct_hidden"] is not None:
-            _ct.hidden_prompt_func = lambda prompt="": _apple_pedir_entrada(prompt, True)
-
-        sys.stdin = _StdinInteractivoApple()
-
-        try:
-            from rich.prompt import Prompt as _RichPrompt
-            originales["rich_ask"] = _RichPrompt.ask
-            _RichPrompt.ask = classmethod(
-                lambda cls, prompt="", password=False, **kw: _apple_pedir_entrada(prompt, password)
-            )
-        except Exception:
-            pass
-
-        from gamdl.cli import app as gamdl_app
-        ok, texto = _capturar(lambda: gamdl_app(args=["auth"], prog_name="gamdl", standalone_mode=False))
-        _APPLE_AUTH["ok"] = ok and bool(os.path.isfile(_apple_auth_file()) and os.path.getsize(_apple_auth_file()) > 0)
-        _APPLE_AUTH["salida"] = _limpiar(texto)
-    except BaseException as e:
-        _APPLE_AUTH["ok"] = False
-        _APPLE_AUTH["error"] = f"{type(e).__name__}: {e}"
-    finally:
-        if "input" in originales:
-            builtins.input = originales["input"]
-        if "getpass" in originales:
-            _getpass_mod.getpass = originales["getpass"]
-        if "click_prompt" in originales and originales["click_prompt"] is not None:
-            import click
-            click.prompt = originales["click_prompt"]
-        if "click_confirm" in originales and originales["click_confirm"] is not None:
-            import click
-            click.confirm = originales["click_confirm"]
-        if "typer_prompt" in originales and originales["typer_prompt"] is not None:
-            import typer
-            typer.prompt = originales["typer_prompt"]
-        if _ct is not None:
-            if "ct_visible" in originales and originales["ct_visible"] is not None:
-                _ct.visible_prompt_func = originales["ct_visible"]
-            if "ct_hidden" in originales and originales["ct_hidden"] is not None:
-                _ct.hidden_prompt_func = originales["ct_hidden"]
-        try:
-            if "rich_ask" in originales:
-                from rich.prompt import Prompt as _RichPrompt
-                _RichPrompt.ask = originales["rich_ask"]
-        except Exception:
-            pass
-        sys.stdin = stdin_orig
-        _APPLE_AUTH["terminado"] = True
-        _APPLE_AUTH["evento_pregunta"].set()
-
-
-def login_apple_auth(texto=""):
-    """Login paso a paso con gamdl auth dentro del proceso.
-    - texto="" inicia (o avisa si ya hay sesión).
-    - Cada llamada siguiente envía la respuesta al prompt anterior y devuelve el siguiente prompt
-      o el resultado final en JSON: {"ok", "pregunta", "oculto", "mensaje"}."""
-    crudo = "" if texto is None else str(texto)
-    with _APPLE_AUTH_LOCK:
-        if _APPLE_AUTH["hilo"] is None or _APPLE_AUTH["terminado"]:
-            if crudo == "":
-                ok_ses, _ = _apple_conectado()
-                if ok_ses:
-                    return _json(ok=True, pregunta="", oculto=False,
-                                 mensaje="✅ Ya tienes una sesión válida en Apple Music.")
-            _APPLE_AUTH.update({
-                "terminado": False, "ok": False, "pregunta": "", "oculto": False,
-                "respuesta": None, "salida": "", "error": "",
-            })
-            _APPLE_AUTH["evento_pregunta"].clear()
-            _APPLE_AUTH["evento_respuesta"].clear()
-            h = threading.Thread(target=_hilo_gamdl_auth, daemon=True)
-            _APPLE_AUTH["hilo"] = h
-            h.start()
-        else:
-            _APPLE_AUTH["respuesta"] = crudo
-            _APPLE_AUTH["evento_pregunta"].clear()
-            _APPLE_AUTH["evento_respuesta"].set()
-
-        _APPLE_AUTH["evento_pregunta"].wait(timeout=120)
-
-        if not _APPLE_AUTH["terminado"]:
-            return _json(ok=False, pregunta=_APPLE_AUTH["pregunta"],
-                         oculto=_APPLE_AUTH["oculto"], mensaje=_APPLE_AUTH["pregunta"])
-
-        ok_final = bool(_APPLE_AUTH["ok"])
-        _APPLE_AUTH["hilo"] = None
-        if ok_final:
-            return _json(ok=True, pregunta="", oculto=False,
-                         mensaje="✅ Login en Apple Music correcto. Sesión guardada en apple-auth.json.")
-        detalle = _APPLE_AUTH["error"] or _APPLE_AUTH["salida"] or "gamdl auth no completó el login."
-        return _json(ok=False, pregunta="", oculto=False,
-                     mensaje="❌ No se pudo iniciar sesión en Apple Music:\n" + detalle)
-
-
-def cancelar_login_apple():
-    with _APPLE_AUTH_LOCK:
-        if _APPLE_AUTH.get("hilo") is not None and not _APPLE_AUTH.get("terminado"):
-            _APPLE_AUTH["respuesta"] = None
-            _APPLE_AUTH["evento_pregunta"].clear()
-            _APPLE_AUTH["evento_respuesta"].set()
-            return "Cancelado."
-    return "No hay login en curso."
 
 
 # ---------------------------------------------------------------- Trabajos
@@ -1150,7 +981,7 @@ def _descargar_qobuz(id_trabajo, url):
     return app(args=args, prog_name="qobuz-cli", standalone_mode=False)
 
 
-def descargar(id_trabajo, url):
+def descargar(id_trabajo, url, codec="auto"):
     url = normalizar_url(url)
     servicio = servicio_de(url)
     if not servicio:
@@ -1184,7 +1015,7 @@ def descargar(id_trabajo, url):
     if servicio == "tidal":
         ok, texto = _capturar(lambda: _descargar_tidal(url, carpeta, abortar))
     elif servicio == "apple":
-        ok, texto = _capturar(lambda: _descargar_apple(id_trabajo, url, carpeta))
+        ok, texto = _capturar(lambda: _descargar_apple(id_trabajo, url, carpeta, codec))
     else:
         ok, texto = _capturar(lambda: _descargar_qobuz(id_trabajo, url))
     texto = _limpiar(texto)

@@ -550,8 +550,8 @@ class MainActivity : Activity() {
         }, peso(1f))
         caja.addView(filaLogin, margenArriba(8))
 
-        // ---- Apple Music: gamdl auth interactivo ----
-        caja.addView(texto("Apple Music (gamdl auth)", 14f, TEXTO, true), margenArriba(14))
+        // ---- Apple Music: sesión dentro de la app (cookies de music.apple.com) ----
+        caja.addView(texto("Apple Music", 14f, TEXTO, true), margenArriba(14))
         val estadoApple = texto("Comprobando sesión…", 12f, TENUE)
         estadoApple.setTextIsSelectable(true)
         tareas.execute {
@@ -564,10 +564,7 @@ class MainActivity : Activity() {
         }
         caja.addView(estadoApple, margenArriba(4))
         caja.addView(boton("Iniciar sesión Apple Music", SUPERFICIE2, chico = true) {
-            dialogoLoginApple(resultado) { txt ->
-                estadoApple.text = txt
-                estadoApple.setTextColor(if (txt.startsWith("✅")) VERDE else ROJO)
-            }
+            startActivity(Intent(this, AppleLoginActivity::class.java))
         }, margenArriba(6))
 
         caja.addView(boton("🔍  Probar FFmpeg", SUPERFICIE2, chico = true) {
@@ -580,77 +577,6 @@ class MainActivity : Activity() {
             .setView(ScrollView(this).apply { addView(caja) })
             .setPositiveButton("Cerrar", null)
             .show()
-    }
-
-    /** Flujo interactivo de gamdl auth: correo → contraseña → código 2FA. */
-    private fun dialogoLoginApple(destino: TextView, alTerminar: (String) -> Unit = {}) {
-        fun continuar(respuesta: String) {
-            tareas.execute {
-                val raw = try {
-                    Cola.motor.callAttr("login_apple_auth", respuesta).toString()
-                } catch (e: Exception) {
-                    """{"ok":false,"pregunta":"","oculto":false,"mensaje":"❌ Error: ${e.message}"}"""
-                }
-                val o = try { JSONObject(raw) } catch (e: Exception) {
-                    runOnUiThread {
-                        val msg = "❌ Respuesta inválida de Apple: $raw"
-                        destino.text = msg
-                        destino.setTextColor(ROJO)
-                        alTerminar(msg)
-                    }
-                    return@execute
-                }
-                val pregunta = o.optString("pregunta", "")
-                val ok = o.optBoolean("ok", false)
-                val oculto = o.optBoolean("oculto", false)
-                val mensaje = o.optString("mensaje", "")
-                runOnUiThread {
-                    if (ok || pregunta.isBlank()) {
-                        val txt = mensaje.ifBlank { if (ok) "✅ Sesión de Apple Music guardada." else "❌ No se pudo iniciar sesión." }
-                        destino.text = txt
-                        destino.setTextColor(if (ok) VERDE else ROJO)
-                        toast(if (ok) "Sesión de Apple Music guardada" else "No se pudo iniciar sesión en Apple Music")
-                        alTerminar(txt)
-                    } else {
-                        mostrarPreguntaApple(pregunta, oculto) { resp -> continuar(resp) }
-                    }
-                }
-            }
-        }
-        continuar("")
-    }
-
-    private fun mostrarPreguntaApple(prompt: String, oculto: Boolean, alResponder: (String) -> Unit) {
-        val entrada = EditText(this).apply {
-            setTextColor(TEXTO)
-            setHintTextColor(TENUE)
-            hint = if (oculto) "Contraseña / código" else "Respuesta"
-            inputType = if (oculto) InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD
-                        else InputType.TYPE_CLASS_TEXT
-        }
-        val caja = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            setPadding(dp(20), dp(8), dp(20), dp(4))
-            addView(texto(prompt.ifBlank { "Dato requerido:" }, 14f, TEXTO, true))
-            addView(entrada, margenArriba(8))
-        }
-        val d = AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
-            .setTitle("Apple Music · gamdl auth")
-            .setView(caja)
-            .setPositiveButton("Enviar", null)
-            .setNegativeButton("Cancelar") { _, _ ->
-                tareas.execute { runCatching { Cola.motor.callAttr("cancelar_login_apple") } }
-            }
-            .create()
-        d.setOnShowListener {
-            d.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
-                val resp = entrada.text.toString()
-                d.dismiss()
-                alResponder(resp)
-            }
-            entrada.requestFocus()
-        }
-        d.show()
     }
 
     private fun ejecutar(destino: TextView, tarea: () -> String) {
