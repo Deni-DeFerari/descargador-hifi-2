@@ -404,7 +404,21 @@ def _login_apple_hilo(email, password):
         asyncio.run(principal())
         _LOGIN_APPLE["estado"] = "ok"
     except Exception as e:
-        _LOGIN_APPLE["estado"] = f"error: {e}"
+        _LOGIN_APPLE["estado"] = f"error: {e} | {_diagnostico_nativo()}"
+
+
+def _diagnostico_nativo():
+    """Motivo real de que gamdl no cargue su cliente de Apple Account (gamdl oculta el error original)."""
+    try:
+        from gamdl import _native
+    except Exception as e:
+        return f"import _native: {type(e).__name__}: {e}"
+    try:
+        from gamdl._vendor.apple_auth import Library, __version__
+        lib = Library.from_symbols(_native.apple_auth_symbols(), collect_http_timings=False)
+        return f"version {lib.version} (esperada {__version__}), store_protocols={lib.features.get('store_protocols')}"
+    except Exception as e:
+        return f"biblioteca: {type(e).__name__}: {e}"
 
 
 def login_apple_iniciar(email, password):
