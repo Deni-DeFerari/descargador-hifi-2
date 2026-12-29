@@ -270,7 +270,7 @@ object Cola {
     /** Borra lo descargado y vuelve a descargar el mismo enlace desde cero. */
     fun desdeCero(t: Trabajo) {
         if (t.estado == Estado.EN_COLA || t.estado == Estado.DESCARGANDO) cancelar(t) else descartar(t)
-        serie.execute { principal.post { agregar(t.url, t.codec) } }
+        serie.execute { principal.post { agregar(t.url) } }
     }
 
     fun quitar(t: Trabajo) {
