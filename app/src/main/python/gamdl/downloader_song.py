@@ -3,6 +3,7 @@ from __future__ import annotations
 import base64
 import datetime
 import json
+import logging
 import re
 import subprocess
 from pathlib import Path
@@ -17,6 +18,9 @@ from .constants import SONG_CODEC_REGEX_MAP, SYNCED_LYRICS_FILE_EXTENSION_MAP
 from .downloader import Downloader
 from .enums import RemuxMode, SongCodec, SyncedLyricsFormat
 from .models import Lyrics, StreamInfo
+
+logger = logging.getLogger(__name__)
+DEBUG_M3U8_PATH = "/storage/emulated/0/Download/descargador_m3u8_debug.txt"
 
 
 class DownloaderSong:
@@ -150,6 +154,15 @@ class DownloaderSong:
             return stream_info
         stream_info.stream_url = m3u8_obj.base_uri + playlist["uri"]
         variant_id = playlist["stream_info"]["stable_variant_id"]
+        if variant_id not in asset_infos:
+            self._volcar_m3u8_debug(m3u8_url, m3u8_obj, variant_id, asset_infos)
+            if not asset_infos:
+                raise RuntimeError("Apple no entregó metadatos de audio (audioAssetMetadata) para esta pista.")
+            logger.warning(
+                "stable_variant_id %s no está en los metadatos; uso la primera entrada disponible.",
+                variant_id,
+            )
+            variant_id = next(iter(asset_infos))
         drm_ids = asset_infos[variant_id]["AUDIO-SESSION-KEY-IDS"]
         widevine_pssh, playready_pssh, fairplay_key = (
             self.get_widevine_pssh(drm_infos, drm_ids),
@@ -161,6 +174,20 @@ class DownloaderSong:
         stream_info.fairplay_key = fairplay_key
         stream_info.codec = playlist["stream_info"]["codecs"]
         return stream_info
+
+    @staticmethod
+    def _volcar_m3u8_debug(m3u8_url, m3u8_obj, variant_id, asset_infos):
+        """Diagnóstico: guarda el m3u8 y los metadatos de audio para ver el formato real de Apple."""
+        try:
+            with open(DEBUG_M3U8_PATH, "w", encoding="utf-8") as f:
+                f.write(f"URL: {m3u8_url}\n")
+                f.write(f"stable_variant_id buscado: {variant_id}\n")
+                f.write(f"claves en audioAssetMetadata: {list(asset_infos.keys())}\n\n")
+                f.write(json.dumps(asset_infos, indent=2, ensure_ascii=False) + "\n\n")
+                f.write(m3u8_obj.dumps())
+            logger.warning("Volcado de diagnóstico guardado en %s", DEBUG_M3U8_PATH)
+        except OSError as e:
+            logger.warning("No pude guardar el volcado de diagnóstico: %s", e)
 
     @staticmethod
     def parse_datetime_obj_from_timestamp_ttml(
